@@ -112,7 +112,7 @@ function createPanelWindow() {
     skipTaskbar: true,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#f5f9fd',
+    backgroundColor: '#0d1220',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -132,14 +132,14 @@ function positionPanelNearPet() {
   const [px, py] = win.getPosition();
   const [pw] = win.getSize();
   const { workArea } = screen.getPrimaryDisplay();
-  const [panelW] = panelWin.getSize();
+  const [panelW, panelH] = panelWin.getSize();   // 用实际尺寸（窗口可调大小），不再硬编码
   let x = px + pw + 12;                       // 先试桌宠右侧
   if (x + panelW > workArea.x + workArea.width) {
     x = px - panelW - 12;                     // 放不下换左侧
   }
   if (x < workArea.x) x = workArea.x + 8;     // 再兜底贴工作区左侧
   const y = Math.max(workArea.y + 8,
-    Math.min(py - 120, workArea.y + workArea.height - 600));
+    Math.min(py - 120, workArea.y + workArea.height - panelH - 8));
   panelWin.setPosition(Math.round(x), Math.round(y));
 }
 

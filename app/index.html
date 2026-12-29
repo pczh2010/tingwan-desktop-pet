@@ -14,13 +14,14 @@
   #bubble {
     position: absolute; left: 24px; bottom: 320px;
     max-width: 260px;
-    background: rgba(255,255,255,0.94);
-    border: 2px solid #4a7ebb;
+    background: rgba(13, 18, 32, 0.92);
+    border: 1px solid rgba(124,196,255,0.35);
     border-radius: 14px;
     padding: 10px 14px;
-    font: 14px/1.5 "Microsoft YaHei", sans-serif;
-    color: #333;
-    box-shadow: 0 3px 10px rgba(0,0,0,0.18);
+    font: 13px/1.5 "Microsoft YaHei", sans-serif;
+    color: #eef3fb;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    backdrop-filter: blur(10px);
     opacity: 0; transform: translateY(8px);
     transition: opacity .25s ease, transform .25s ease;
     pointer-events: none;
@@ -29,9 +30,9 @@
   #bubble.show { opacity: 1; transform: translateY(0); }
   #bubble::after {
     content: ''; position: absolute;
-    left: 28px; bottom: -10px;
-    border: 10px solid transparent;
-    border-top-color: rgba(255,255,255,0.94);
+    left: 28px; bottom: -9px;
+    border: 9px solid transparent;
+    border-top-color: rgba(13, 18, 32, 0.92);
     border-bottom: 0;
   }
   #hit {
@@ -44,20 +45,31 @@
   }
   #chatBar.open { display: block; }
   #chatInput {
-    width: 100%; box-sizing: border-box; padding: 7px 12px;
-    border: 2px solid #4a7ebb; border-radius: 16px;
+    width: 100%; box-sizing: border-box; padding: 8px 14px;
+    border: 1px solid rgba(124,196,255,0.4); border-radius: 18px;
     font: 13px "Microsoft YaHei";
-    background: rgba(255,255,255,0.95);
+    background: rgba(13, 18, 32, 0.94);
+    color: #eef3fb;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.4);
   }
+  #chatInput::placeholder { color: #7a8aa5; }
+  #chatInput:focus { outline: none; border-color: rgba(124,196,255,0.8); box-shadow: 0 0 0 3px rgba(124,196,255,0.15), 0 6px 20px rgba(0,0,0,0.4); }
   #mainMenu {
     position: absolute; right: 6px; top: 38px;
-    width: 110px; display: none; z-index: 30;    background: rgba(255,255,255,0.97);
-    border: 2px solid #4a7ebb; border-radius: 10px;
-    padding: 4px; font: 14px "Microsoft YaHei";
+    width: 124px; display: none; z-index: 30;
+    background: rgba(13, 18, 32, 0.96);
+    border: 1px solid rgba(255,255,255,0.14); border-radius: 12px;
+    padding: 5px; font: 13px "Microsoft YaHei";
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45), 0 0 0 1px rgba(124,196,255,0.08);
+    backdrop-filter: blur(12px);
   }
-  #mainMenu.open { display: block; }
-  #mainMenu .mmItem { padding: 7px 10px; border-radius: 6px; cursor: pointer; color: #333; }
-  #mainMenu .mmItem:hover { background: #eaf2fa; }
+  #mainMenu.open { display: block; animation: menuIn .14s ease; }
+  @keyframes menuIn { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+  #mainMenu .mmItem { padding: 7px 10px; border-radius: 7px; cursor: pointer; color: #e8eef8; transition: background .12s, color .12s; }
+  #mainMenu .mmItem:hover { background: rgba(124,196,255,0.16); color: #fff; }
+  #mainMenu .mmSep { height: 1px; background: rgba(255,255,255,0.1); margin: 4px 6px; }
+  #mainMenu .mmItem.danger:hover { background: rgba(255,138,154,0.18); color: #ff8a9a; }
 </style>
 </head>
 <body>
@@ -227,13 +239,26 @@ function pushStats() {
 function addStat(dsat, dexp) {
   satiety = Math.max(0, Math.min(100, satiety + dsat));
   exp += dexp;
+  let leveled = false;
   while (exp >= expNeed()) {
     exp -= expNeed();
     level++;
-    setTimeout(() => oneShot('jump', [`升级啦！Lv.${level}！`]), 100);   // 全身蹦跳庆祝
+    leveled = true;
   }
   saveStats();
   pushStats();
+  // 升级庆祝：若正忙/睡觉/投喂则等空闲后再播（最多等 60s），避免动画被拒后提示丢失
+  if (leveled) {
+    const lv = level;
+    const tryCelebrate = (tries = 0) => {
+      if (sleeping || busy || feeding) {
+        if (tries < 30) setTimeout(() => tryCelebrate(tries + 1), 2000);
+        return;
+      }
+      oneShot('jump', [`升级啦！Lv.${lv}！`]);
+    };
+    setTimeout(() => tryCelebrate(), 300);
+  }
 }
 
 // ===== 投喂（面板窗口投喂页触发） =====
@@ -275,14 +300,17 @@ hit.addEventListener('contextmenu', (e) => {
       return b;
     };
     const openTab = (tab) => { window.petAPI.openPanel({ tab }); };
+    const toggleChat = () => {
+      // 每次打开前按当前 AI 配置刷新占位符（保存配置后无需重启）
+      chatInput.placeholder = aiConfigured() ? '和听晚说点什么…' : '先在右键 → ⚙ AI 设置 里配置 AI';
+      chatBar.classList.toggle('open');
+      if (chatBar.classList.contains('open')) setTimeout(() => chatInput.focus(), 100);
+    };
     mainMenu.append(
       mk('📊 状态', () => openTab('status')),
       mk('🍚 投喂', () => openTab('feed')),
       mk('📖 人设', () => openTab('persona')),
-      mk('💬 聊天', () => {
-        chatBar.classList.toggle('open');
-        if (chatBar.classList.contains('open')) setTimeout(() => chatInput.focus(), 100);
-      }),
+      mk('💬 聊天', toggleChat),
       mk('⚙ AI 设置', () => openTab('ai')),
       mk('😴 睡觉', () => { if (sleeping) wake(); else startSleep(); }),
     );
@@ -299,8 +327,11 @@ hit.addEventListener('contextmenu', (e) => {
     };
     mainMenu.appendChild(soundItem);
     // 退出应用
+    const sep = document.createElement('div');
+    sep.className = 'mmSep';
+    mainMenu.appendChild(sep);
     const quitItem = document.createElement('div');
-    quitItem.className = 'mmItem';
+    quitItem.className = 'mmItem danger';
     quitItem.textContent = '❌ 退出';
     quitItem.onclick = () => { window.petAPI.quitApp(); };
     mainMenu.appendChild(quitItem);
@@ -456,8 +487,10 @@ let sleeping = false;
 function startSleep() {
   if (sleeping) return;
   sleeping = true;
-  busyToken++;
+  busyToken++;      // 使散步/一次性动画的后续步骤失效（它们会检测 aborted）
   busy = false; feeding = false;
+  pet.onended = null;
+  pet.style.transform = '';   // 清掉散步留下的镜像翻转
   play('sleep_covered', { loop: true, sound: false });
   showBubble('好困…先睡会儿，戳一下叫我', 4000);
 }
@@ -549,7 +582,9 @@ const playWait = (name, sound = true) => new Promise(res => {
 async function wander() {
   if (busy || feeding || sleeping) return;
   busy = true;
-  busyToken++;
+  const token = ++busyToken;
+  // 被抢占（睡觉/投喂/拖拽/贴边）时立即中止，不覆盖当前动画
+  const aborted = () => sleeping || feeding || token !== busyToken;
   try {
     const a = workA;
     if (!a) return;
@@ -565,6 +600,7 @@ async function wander() {
       play('walk', { loop: true, sound: true });
       const t0 = Date.now();
       while (Date.now() - t0 < ms) {
+        if (aborted()) return;
         x += dir * 3;
         if (x <= a.x + 6 || x >= maxRight - 6) break;
         window.petAPI.move(x, y0);
@@ -573,23 +609,31 @@ async function wander() {
     };
 
     await walkFor(2000 + Math.random() * 3000);
+    if (aborted()) return;
     const atRight = x >= maxRight - 10, atLeft = x <= a.x + 10;
     if (atRight || atLeft) {
       pet.style.transform = atRight ? '' : 'scaleX(-1)';
       await playWait(atRight ? 'probe_r' : 'probe_l');
+      if (aborted()) return;
       await playWait(atRight ? 'turn_r' : 'turn_l');
+      if (aborted()) return;
       dir = atRight ? -1 : 1;
       await walkFor(1200 + Math.random() * 1500);
+      if (aborted()) return;
       if (Math.random() < 0.5) {
         pet.style.transform = atRight ? '' : 'scaleX(-1)';
         await playWait(atRight ? 'peek' : 'peek_l');
+        if (aborted()) return;
         showBubble(pick(PEEK_LINES), 3000);
       }
     }
   } finally {
-    pet.style.transform = '';
-    setIdle();
-    busy = false;
+    // 只有仍由本次散步持有控制权时才归位；被睡觉/投喂/拖拽接管时保持接管方动画
+    if (!aborted()) {
+      pet.style.transform = '';
+      setIdle();
+      busy = false;
+    }
   }
 }
 
