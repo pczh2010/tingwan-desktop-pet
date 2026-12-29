@@ -1,0 +1,48 @@
+{
+  "name": "tingwan-snowyowl-pet",
+  "version": "1.0.0",
+  "description": "听晚雪鸮桌宠",
+  "main": "main.js",
+  "author": "听晚",
+  "productName": "听晚桌宠",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --config electron-builder.json"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.tingwan.snowyowl-pet",
+    "productName": "听晚桌宠",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "panel.html",
+      "panel.js",
+      "icon.png",
+      "tray_icon.png",
+      "food/**",
+      "anims/**"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "unicode": true
+    },
+    "electronDownload": {
+      "cache": true
+    }
+  }
+}

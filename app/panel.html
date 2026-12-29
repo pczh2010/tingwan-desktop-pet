@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; user-select: none; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden;
+    font: 14px/1.5 "Microsoft YaHei", sans-serif; color: #333; background: #f5f9fd; }
+  #titlebar {
+    height: 38px; display: flex; align-items: center; padding: 0 12px;
+    background: #4a7ebb; color: #fff; font-weight: bold; font-size: 14px;
+    -webkit-app-region: drag; user-select: none;
+  }
+  #titlebar small { font-weight: normal; opacity: .8; margin-left: 8px; font-size: 11px; }
+  #titlebar .spacer { flex: 1; }
+  #pbClose {
+    -webkit-app-region: no-drag; width: 30px; height: 26px; border: none; border-radius: 6px;
+    background: rgba(255,255,255,.2); color: #fff; cursor: pointer; font-size: 14px;
+  }
+  #pbClose:hover { background: rgba(255,255,255,.35); }
+  #tabs {
+    display: flex; gap: 2px; padding: 8px 10px 0; background: #eaf2fa;
+    border-bottom: 2px solid #d3e2f1;
+  }
+  .tab {
+    flex: 1; text-align: center; padding: 8px 2px; cursor: pointer;
+    border-radius: 8px 8px 0 0; color: #4a7ebb; font-size: 13px;
+    border: 1px solid transparent; border-bottom: none;
+  }
+  .tab:hover { background: #ddeafc; }
+  .tab.on { background: #fff; font-weight: bold; border-color: #d3e2f1; }
+  .page { display: none; height: calc(100% - 78px); overflow-y: auto; padding: 14px; background: #fff; }
+  .page.on { display: block; }
+  h3 { color: #4a7ebb; font-size: 14px; margin: 4px 0 8px; }
+  h3 small { color: #9ab; font-weight: normal; font-size: 11px; margin-left: 6px; }
+  .hint { color: #888; font-size: 12px; line-height: 1.5; margin-bottom: 10px; }
+
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btnRow { display: flex; gap: 8px; margin-top: 10px; }
+  .btn {
+    flex: 1; padding: 8px 0; border: 1px solid #4a7ebb; border-radius: 8px;
+    background: #fff; color: #4a7ebb; cursor: pointer; font-size: 13px;
+  }
+  .btn:hover { background: #eaf2fa; }
+  .btn.warn { border-color: #d88; color: #c66; }
+  .btn.warn:hover { background: #fdf0f0; }
+
+  /* ===== 投喂页 ===== */
+  .foodCard {
+    width: 96px; text-align: center; cursor: pointer; border-radius: 10px; padding: 8px 4px;
+    border: 2px solid transparent; background: #f7fafd;
+  }
+  .foodCard:hover { border-color: #6fb1e8; background: #eaf2fa; }
+  .foodCard img { width: 62px; height: 62px; object-fit: contain; }
+  .foodCard .fname { font-size: 13px; color: #333; }
+  .foodCard .finfo { font-size: 11px; color: #999; }
+
+  /* ===== 状态页 ===== */
+  .strow { display: flex; justify-content: space-between; padding: 8px 2px; border-bottom: 1px dashed #dbe8f4; }
+  .strow b { color: #4a7ebb; }
+  .stbar { height: 10px; background: #e6eef7; border-radius: 5px; margin: 6px 0 10px; overflow: hidden; }
+  .stbar i { display: block; height: 100%; background: #6fb1e8; border-radius: 5px; transition: width .3s ease; }
+  .stnote { color: #888; font-size: 12px; line-height: 1.5; }
+
+  /* ===== 人设填空页 ===== */
+  .prow { margin-bottom: 10px; }
+  .prow label { display: block; color: #4a7ebb; font-size: 12px; margin-bottom: 3px; }
+  .prow label span { color: #9ab; font-weight: normal; }
+  .prow input, .prow textarea {
+    width: 100%; padding: 7px 10px; border: 1px solid #b9cfe4; border-radius: 8px;
+    font-size: 13px; font-family: "Microsoft YaHei"; background: #fbfdff;
+  }
+  .prow input:focus, .prow textarea:focus { outline: none; border-color: #4a7ebb; background: #fff; }
+  .prow textarea { height: 64px; resize: vertical; line-height: 1.5; }
+
+  /* ===== AI 设置页 ===== */
+  .airow { margin-bottom: 10px; }
+  .airow label { display: block; color: #4a7ebb; font-size: 12px; margin-bottom: 3px; }
+  .airow input {
+    width: 100%; padding: 7px 10px; border: 1px solid #b9cfe4; border-radius: 8px;
+    font-size: 13px; background: #fbfdff;
+  }
+  .airow input:focus { outline: none; border-color: #4a7ebb; }
+  .snote { color: #888; font-size: 12px; line-height: 1.5; }
+</style>
+</head>
+<body>
+  <div id="titlebar">🐾 听晚面板 <small>按住拖动窗口</small><div class="spacer"></div><button id="pbClose" title="收起面板">—</button></div>
+  <div id="tabs">
+    <div class="tab on" data-page="feed">🍚 投喂</div>
+    <div class="tab" data-page="status">📊 状态</div>
+    <div class="tab" data-page="persona">📖 人设</div>
+    <div class="tab" data-page="ai">⚙ AI</div>
+  </div>
+  <div id="page-feed" class="page on"></div>
+  <div id="page-status" class="page"></div>
+  <div id="page-persona" class="page"></div>
+  <div id="page-ai" class="page"></div>
+<script src="panel.js"></script>
+</body>
+</html>

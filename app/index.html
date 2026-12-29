@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; user-select: none; }
+  html, body { background: transparent; overflow: hidden; width: 100%; height: 100%; }
+  #stage { position: relative; width: 100vw; height: 100vh; }
+  video {
+    position: absolute; left: 20px; bottom: 10px;
+    width: 300px; height: auto;
+    pointer-events: none;
+  }
+  #bubble {
+    position: absolute; left: 24px; bottom: 320px;
+    max-width: 260px;
+    background: rgba(255,255,255,0.94);
+    border: 2px solid #4a7ebb;
+    border-radius: 14px;
+    padding: 10px 14px;
+    font: 14px/1.5 "Microsoft YaHei", sans-serif;
+    color: #333;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.18);
+    opacity: 0; transform: translateY(8px);
+    transition: opacity .25s ease, transform .25s ease;
+    pointer-events: none;
+    word-break: break-all;
+  }
+  #bubble.show { opacity: 1; transform: translateY(0); }
+  #bubble::after {
+    content: ''; position: absolute;
+    left: 28px; bottom: -10px;
+    border: 10px solid transparent;
+    border-top-color: rgba(255,255,255,0.94);
+    border-bottom: 0;
+  }
+  #hit {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 360px;
+    -webkit-app-region: no-drag;
+  }
+  #chatBar {
+    position: absolute; left: 12px; bottom: 44px;
+    width: 314px; display: none; z-index: 20;
+  }
+  #chatBar.open { display: block; }
+  #chatInput {
+    width: 100%; box-sizing: border-box; padding: 7px 12px;
+    border: 2px solid #4a7ebb; border-radius: 16px;
+    font: 13px "Microsoft YaHei";
+    background: rgba(255,255,255,0.95);
+  }
+  #mainMenu {
+    position: absolute; right: 6px; top: 38px;
+    width: 110px; display: none; z-index: 30;    background: rgba(255,255,255,0.97);
+    border: 2px solid #4a7ebb; border-radius: 10px;
+    padding: 4px; font: 14px "Microsoft YaHei";
+  }
+  #mainMenu.open { display: block; }
+  #mainMenu .mmItem { padding: 7px 10px; border-radius: 6px; cursor: pointer; color: #333; }
+  #mainMenu .mmItem:hover { background: #eaf2fa; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bubble"></div>
+  <video id="pet" src="" autoplay loop muted></video>
+  <div id="hit"></div>
+</div>
+<script>
+const V = 'anims/';   // 相对 index.html（打包后资源在 app.asar 内，file 协议相对解析）
+const pet = document.getElementById('pet');
+const bubble = document.getElementById('bubble');
+const hit = document.getElementById('hit');
+const stage = document.getElementById('stage');
+
+// ===== 透明区鼠标穿透：光标在角色/菜单等可交互元素上才接收鼠标，否则穿透到下层窗口 =====
+let mouseIgnored = null;
+window.addEventListener('mousemove', (e) => {
+  const draggingNow = (typeof dragging !== 'undefined' && dragging);
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  let interactive = !!(el && el !== document.body && el !== stage);
+  if (draggingNow) interactive = true;   // 拖拽中必须保持接收，防 mouseup 丢失
+  const wantIgnore = !interactive;
+  if (wantIgnore !== mouseIgnored) {
+    mouseIgnored = wantIgnore;
+    window.petAPI.setIgnoreMouse(wantIgnore);
+  }
+});
+
+// ===== 素材映射（v3 全身版；半身素材 idle旧版/levelup/wake/working 已移除） =====
+const ANIM = {
+  idle:    'idle',                     // 待机循环（v3 全身版）
+  wave:    '01-挥手打招呼-绿幕',
+  sleep:   '02-困倦打瞌睡-绿幕',
+  cry:     '03-委屈擦泪-绿幕',
+  jump:    '04-兴奋蹦跳-绿幕',
+  walk:    '01-走路朝右-绿幕',
+  peek:    '01-右边缘藏身半露头偷看-绿幕', // 右缘探头（贴边偷看）
+  peek_l:  '02-左边缘藏身半露头偷看-绿幕', // 左缘探头（贴边偷看）
+  probe_r: '03-右边缘伸脚试探-绿幕',
+  probe_l: '04-左边缘伸脚试探-绿幕',
+  turn_r:  '05-右边缘转身往回走-绿幕',
+  turn_l:  '06-左边缘转身往回走-绿幕',
+  eat_avocado: '吃牛油果',
+  eat_cake:    '吃草莓蛋糕',
+  eat_milk:    '喝奶茶',
+  eat_generic: '通用吃东西',
+  front_idle:  '正面待机-绿幕',
+  pet_head:    '被摸头-绿幕',
+  drag:        '拖拽挣扎-绿幕',
+  sleep_covered:'盖小被子睡觉-绿幕',
+};
+
+// 每个动画的几何参数：角色显示高度 300px、脚底对齐画布底上方 2px、质心对齐画布 x=170。
+// 2026-12-29 对 v3 转换产物逐条实测（5帧 alpha≥32 并集）。换素材后必须重测。
+// ox = 镜像翻转的 transform-origin（角色质心x），保证左右镜像不横跳
+const GEO = {
+  idle:       { w: 242, h: 323, l: 48, b: -7,  ox: 122 },   // v3 全身待机
+  wave:       { w: 241, h: 322, l: 47, b: -5,  ox: 123 },
+  sleep:      { w: 271, h: 362, l: 31, b: -29, ox: 139 },
+  cry:        { w: 235, h: 313, l: 50, b: -7,  ox: 120 },
+  jump:       { w: 263, h: 350, l: 40, b: -20, ox: 130 },
+  walk:       { w: 245, h: 327, l: 49, b: -11, ox: 121 },
+  peek:       { w: 241, h: 321, l: -4, b: 2,   ox: 174 },   // v3 贴边探头（角色贴画面右缘）
+  peek_l:     { w: 241, h: 321, l: 104, b: 2,  ox: 66 },    // v3 贴边探头（角色贴画面左缘）
+  probe_r:    { w: 245, h: 327, l: 79, b: -11, ox: 91 },
+  probe_l:    { w: 245, h: 327, l: 16, b: -11, ox: 154 },
+  turn_r:     { w: 291, h: 388, l: 10, b: -33, ox: 160 },
+  turn_l:     { w: 291, h: 388, l: 40, b: -33, ox: 130 },
+  eat_avocado:{ w: 242, h: 323, l: 46, b: -8,  ox: 124 },
+  eat_cake:   { w: 240, h: 320, l: 47, b: -7,  ox: 123 },
+  eat_milk:   { w: 242, h: 322, l: 46, b: -7,  ox: 124 },
+  eat_generic:{ w: 237, h: 315, l: 46, b: -6,  ox: 124 },
+  front_idle: { w: 242, h: 323, l: 52, b: -7,  ox: 118 },
+  pet_head:   { w: 259, h: 345, l: 35, b: -22, ox: 135 },
+  drag:       { w: 225, h: 300, l: 58, b: 2,   ox: 112 },
+  sleep_covered:{ w: 245, h: 326, l: 48, b: -77, ox: 122 },
+};
+
+// ===== 食物（面板窗口投喂页按索引调用） =====
+const FOODS = [
+  { name: '牛油果',   anim: 'eat_avocado', sat: 30, exp: 10 },
+  { name: '草莓蛋糕', anim: 'eat_cake',    sat: 40, exp: 15 },
+  { name: '奶茶',     anim: 'eat_milk',    sat: 25, exp: 8 },
+  { name: '小鱼干',   anim: 'eat_generic', sat: 15, exp: 5 },
+  { name: '饭团',     anim: 'eat_generic', sat: 35, exp: 10 },
+  { name: '拉面',     anim: 'eat_generic', sat: 45, exp: 12 },
+  { name: '冰淇淋',   anim: 'eat_generic', sat: 10, exp: 6 },
+  { name: '苹果',     anim: 'eat_generic', sat: 20, exp: 6 },
+  { name: '曲奇',     anim: 'eat_generic', sat: 12, exp: 4 },
+];
+
+const PEEK_LINES = ['你在干嘛呀？', '屏幕太亮了啦', '诶——看到你了', '外面好冷，我只露个头', '工作累了就摸摸鱼嘛'];
+const WAVE_LINES = ['嗨——', '你来啦！', '今天也要加油哦'];
+const JUMP_LINES = ['耶！！', '好开心！', '再戳一下嘛'];
+const CRY_LINES  = ['呜……为什么戳人家', '讨厌啦', '……没懂事'];
+const FEED_LINES = { '牛油果': '牛油果！最爱！', '草莓蛋糕': '蛋糕诶！', '奶茶': '吸溜吸溜——', '小鱼干': '雪鸮也吃鱼干喵', '饭团': '圆圆的好可爱', '拉面': '呼噜呼噜——', '冰淇淋': '冰冰的！', '苹果': '一天一苹果', '曲奇': '咔嚓咔嚓' };
+const HUNGRY_LINES = ['肚子咕咕叫了…', '好饿……', '想吃东西…右键看看嘛'];
+
+// ===== 状态机 =====
+let busy = false;          // 一次性动画播放中
+let busyToken = 0;         // busy 持有令牌：行为源切换时递增，使旧 watchdog/onended 失效
+let bubbleTimer = null;
+let soundOn = localStorage.getItem('snowyowl_sound') !== 'off';
+window.__state = () => ({ busy, feeding: typeof feeding !== 'undefined' ? feeding : null, sleeping: typeof sleeping !== 'undefined' ? sleeping : null, src: decodeURIComponent(pet.src.split('/').pop() || '') });
+
+let lastAct = Date.now();
+const markAct = () => { lastAct = Date.now(); };
+
+function play(name, {loop=false, sound=true} = {}) {
+  const g = GEO[name];
+  if (g) {
+    pet.style.width = g.w + 'px';
+    pet.style.height = g.h + 'px';
+    pet.style.left = g.l + 'px';
+    pet.style.bottom = g.b + 'px';
+    pet.style.transformOrigin = g.ox + 'px 50%';
+  }
+  pet.loop = loop;
+  pet.muted = !sound || !soundOn;
+  pet.src = V + encodeURIComponent(ANIM[name]) + '.webm';
+  pet.play();
+}
+
+function showBubble(text, ms = 3000) {
+  bubble.textContent = text;
+  bubble.classList.add('show');
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => bubble.classList.remove('show'), ms);
+}
+
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function oneShot(name, lines, backMs) {
+  if (busy || feeding || sleeping) return;
+  busy = true;
+  markAct();
+  const token = ++busyToken;
+  play(name, { loop: false });
+  if (lines) showBubble(pick(lines));
+  const done = () => {
+    if (token !== busyToken) return;
+    busy = false;
+    setIdle();
+  };
+  pet.onended = () => setTimeout(done, backMs || 0);
+  setTimeout(done, 12000);
+}
+
+// ===== 数值系统：饱食度 / 经验 / 等级（本地持久化） =====
+const STATS_KEY = 'snowyowl_stats';
+let satiety = 50, exp = 0, level = 1;
+try {
+  const s = JSON.parse(localStorage.getItem(STATS_KEY));
+  if (s) { satiety = s.satiety ?? 50; exp = s.exp ?? 0; level = s.level ?? 1; }
+} catch {}
+const expNeed = () => level * 50;
+
+function saveStats() {
+  localStorage.setItem(STATS_KEY, JSON.stringify({ satiety, exp, level }));
+}
+
+function pushStats() {
+  try { window.petAPI.sendStats({ level, satiety, exp, expNeed: expNeed() }); } catch {}
+}
+
+function addStat(dsat, dexp) {
+  satiety = Math.max(0, Math.min(100, satiety + dsat));
+  exp += dexp;
+  while (exp >= expNeed()) {
+    exp -= expNeed();
+    level++;
+    setTimeout(() => oneShot('jump', [`升级啦！Lv.${level}！`]), 100);   // 全身蹦跳庆祝
+  }
+  saveStats();
+  pushStats();
+}
+
+// ===== 投喂（面板窗口投喂页触发） =====
+let feeding = false;
+function feed(food) {
+  if (busy || feeding) return;
+  wake();            // 睡觉时先叫醒
+  if (busy || feeding) return;
+  markAct();
+  busyToken++;       // 使待决的 oneShot watchdog 失效，防其把投喂打断归位
+  feeding = true;
+  const anim = food.anim || 'eat_generic';
+  play(anim, { loop: false });
+  showBubble(FEED_LINES[food.name] || '谢谢投喂！', 3500);
+  const finishFeed = () => {
+    if (!feeding) return;
+    feeding = false;
+    addStat(food.sat, food.exp);
+    setIdle();
+  };
+  pet.onended = finishFeed;
+  // 兜底：无论视频是否被覆盖/中断，限时强制结算，防 feeding 卡死
+  setTimeout(() => { if (feeding) finishFeed(); }, 15000);
+}
+
+// 右键：主菜单（大面板全部移到独立面板窗口，不再受桌宠窗口大小限制）
+let mainMenu = null;
+hit.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  // 右键打开菜单时收起聊天条（避免聊天条挡住角色）
+  chatBar.classList.remove('open');
+  if (!mainMenu) {
+    mainMenu = document.createElement('div');
+    mainMenu.id = 'mainMenu';
+    const mk = (label, fn) => {
+      const b = document.createElement('div');
+      b.className = 'mmItem'; b.textContent = label;
+      b.onclick = () => { mainMenu.classList.remove('open'); fn(); };
+      return b;
+    };
+    const openTab = (tab) => { window.petAPI.openPanel({ tab }); };
+    mainMenu.append(
+      mk('📊 状态', () => openTab('status')),
+      mk('🍚 投喂', () => openTab('feed')),
+      mk('📖 人设', () => openTab('persona')),
+      mk('💬 聊天', () => {
+        chatBar.classList.toggle('open');
+        if (chatBar.classList.contains('open')) setTimeout(() => chatInput.focus(), 100);
+      }),
+      mk('⚙ AI 设置', () => openTab('ai')),
+      mk('😴 睡觉', () => { if (sleeping) wake(); else startSleep(); }),
+    );
+    const soundItem = document.createElement('div');
+    soundItem.className = 'mmItem';
+    const refreshSoundItem = () => { soundItem.textContent = soundOn ? '🔊 声音：开' : '🔇 声音：关'; };
+    refreshSoundItem();
+    soundItem.onclick = () => {
+      soundOn = !soundOn;
+      localStorage.setItem('snowyowl_sound', soundOn ? 'on' : 'off');
+      refreshSoundItem();
+      window.petAPI.syncSound(soundOn);
+      showBubble(soundOn ? '声音开啦！' : '好，安静模式', 2000);
+    };
+    mainMenu.appendChild(soundItem);
+    // 退出应用
+    const quitItem = document.createElement('div');
+    quitItem.className = 'mmItem';
+    quitItem.textContent = '❌ 退出';
+    quitItem.onclick = () => { window.petAPI.quitApp(); };
+    mainMenu.appendChild(quitItem);
+    stage.appendChild(mainMenu);
+  }
+  mainMenu.classList.toggle('open');
+});
+
+// ===== AI 大脑（用户自填配置，无默认） =====
+const AI_STORAGE_KEY = 'snowyowl_ai_cfg';
+const PERSONA_KEY = 'snowyowl_persona';
+function loadAICfg() {
+  try { return JSON.parse(localStorage.getItem(AI_STORAGE_KEY)) || { baseURL: '', apiKey: '', model: '' }; }
+  catch { return { baseURL: '', apiKey: '', model: '' }; }
+}
+function aiConfigured() { const c = loadAICfg(); return !!(c.baseURL && c.apiKey && c.model); }
+
+const personaText = () => (localStorage.getItem(PERSONA_KEY) || '').trim();
+const SYSTEM_PROMPT = () =>
+  (personaText() ? personaText() + '\n' : '') +
+  `你住在主人的电脑桌面上。当前状态：等级 Lv.${level}，饱食度 ${satiety}%。` +
+  `用不超过40字的中文口语回复，可爱一点，不要用emoji和颜文字，不要自称AI或助手。`;
+
+const FALLBACK_CHAT = ['……信号不太好，我听不清', '嗯嗯，我在听！', '？我这边打了个盹，再说一遍嘛'];
+
+async function aiChat(text) {
+  if (!aiConfigured()) {
+    showBubble('还没有大脑呢～右键 → ⚙ AI 设置 填一下', 5000);
+    return;
+  }
+  const c = loadAICfg();
+  showBubble('……', 60000);
+  try {
+    const reply = await window.petAPI.aiChat({
+      baseURL: c.baseURL, apiKey: c.apiKey, model: c.model,
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT() },
+        { role: 'user', content: text },
+      ],
+    });
+    showBubble(reply, 8000);
+    addStat(0, 2); // 聊天也给点经验
+  } catch (err) {
+    showBubble(pick(FALLBACK_CHAT), 4000);
+  }
+}
+
+// ===== 交互 =====
+// 单击/双击竞态：单击延迟 260ms 确认，双击时取消单击动作
+let clickCount = 0;
+let clickTimer = null;
+hit.addEventListener('click', () => {
+  markAct();
+  // 点桌宠身体 = 收起聊天输入条
+  if (chatBar.classList.contains('open')) { chatBar.classList.remove('open'); return; }
+  if (sleeping) { wake(); return; }   // 睡觉时戳一下 = 叫醒
+  if (dragMoved) { dragMoved = false; return; }   // 拖拽后的 mouseup 不算单击
+  if (busy) return;
+  clickCount++;
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => {
+    const r = Math.random();
+    if (clickCount % 5 === 0) oneShot('cry', CRY_LINES);
+    else if (r < 0.34) oneShot('wave', WAVE_LINES);
+    else if (r < 0.67) oneShot('jump', JUMP_LINES);
+    else oneShot('pet_head', ['呼咱——好舒服', '再摸摸嘛', '头顶暖暖的～']);
+  }, 260);
+});
+
+// 双击：探头 + 气泡；探头方向跟随屏幕边缘（左边缘朝左探头）
+hit.addEventListener('dblclick', async () => {
+  markAct();
+  if (sleeping) { wake(); return; }
+  clearTimeout(clickTimer);
+  if (busy || feeding) return;
+  busy = true;
+  const token = ++busyToken;
+  let name = 'peek';
+  try {
+    const [x] = await window.petAPI.getPos();
+    if (workA && x < workA.x + workA.width / 3) { name = 'peek_l'; pet.style.transform = 'scaleX(-1)'; }
+  } catch {}
+  play(name, { loop: false });
+  showBubble(pick(PEEK_LINES), 4000);
+  const done = () => {
+    if (token !== busyToken) return;
+    pet.style.transform = ''; busy = false; setIdle();
+  };
+  pet.onended = done;
+  setTimeout(done, 12000);
+});
+
+// ===== 拖拽：抓住拖走时挣扎，松手归位；松手靠屏幕边缘自动贴边探头 =====
+let dragging = false, dragOffX = 0, dragOffY = 0, dragMoved = false;
+const WIN_W = 340;
+const EDGE_T = 60;          // 距屏幕左右边缘 60px 内判定为"贴边"
+const PEEK_INSET_L = 106;   // 左贴边：角色左缘对齐屏幕左缘时窗口 x = workArea.x - 106（GEO peek_l 实测）
+const PEEK_INSET_R = 235;   // 右贴边：角色右缘对齐屏幕右缘时窗口 x = 屏幕右缘 - 235（GEO peek 实测）
+hit.addEventListener('mousedown', async (e) => {
+  if (e.button !== 0 || feeding) return;
+  markAct();
+  if (busy) { busyToken++; busy = false; pet.onended = null; }   // 抓取打断一次性动画
+  const [x, y] = await window.petAPI.getPos();
+  dragOffX = e.screenX - x; dragOffY = e.screenY - y;
+  dragMoved = false;
+  dragging = true;
+  if (!sleeping) play('drag', { loop: true, sound: true });
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  dragMoved = true;
+  window.petAPI.move(e.screenX - dragOffX, e.screenY - dragOffY);
+});
+window.addEventListener('mouseup', async () => {
+  if (!dragging) return;
+  dragging = false;
+  if (sleeping) { showBubble('唔…搬睡着的雪鸮是要闹哪样', 3000); wake(); return; }
+  if (dragMoved && !busy && !feeding) {
+    try {
+      const a = workA;
+      if (a) {
+        const [x] = await window.petAPI.getPos();
+        const maxRight = a.x + a.width - WIN_W;
+        if (x <= a.x + EDGE_T) { snapEdgePeek('peek_l', a.x - PEEK_INSET_L); return; }
+        if (x >= maxRight - EDGE_T) { snapEdgePeek('peek', a.x + a.width - PEEK_INSET_R); return; }
+      }
+    } catch {}
+  }
+  setIdle();
+});
+
+// 贴边探头：窗口吸附到屏幕边缘（角色身体半藏到屏幕外），播放探头动画
+async function snapEdgePeek(name, targetX) {
+  try {
+    const [, y] = await window.petAPI.getPos();
+    window.petAPI.move(Math.round(targetX), y);
+  } catch {}
+  busy = true;
+  markAct();
+  const token = ++busyToken;
+  play(name, { loop: false });
+  showBubble(pick(PEEK_LINES), 4000);
+  const done = () => {
+    if (token !== busyToken) return;
+    busy = false; setIdle();
+  };
+  pet.onended = done;
+  setTimeout(done, 12000);
+}
+
+// ===== 睡觉系统：右键菜单可主动睡，长时间没互动（5分钟）自动盖被子 =====
+let sleeping = false;
+function startSleep() {
+  if (sleeping) return;
+  sleeping = true;
+  busyToken++;
+  busy = false; feeding = false;
+  play('sleep_covered', { loop: true, sound: false });
+  showBubble('好困…先睡会儿，戳一下叫我', 4000);
+}
+function wake() {
+  if (!sleeping) return;
+  sleeping = false;
+  markAct();
+  setIdle();
+  showBubble('唔…我醒了', 2500);
+}
+setInterval(() => {
+  if (!sleeping && !busy && !feeding && Date.now() - lastAct > 5 * 60 * 1000) startSleep();
+}, 30000);
+
+// ===== 聊天输入条 =====
+const chatBar = document.createElement('div');
+chatBar.id = 'chatBar';
+const chatInput = document.createElement('input');
+chatInput.id = 'chatInput';
+chatInput.placeholder = aiConfigured() ? '和听晚说点什么…' : '先在右键 → ⚙ AI 设置 里配置 AI';
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {           // Esc 收起聊天条
+    chatBar.classList.remove('open');
+    chatInput.blur();
+    return;
+  }
+  if (e.key === 'Enter' && chatInput.value.trim()) {
+    const t = chatInput.value.trim();
+    chatInput.value = '';
+    aiChat(t);
+    // 发送后 10 秒自动收起（不等回复也不挡角色）
+    setTimeout(() => chatBar.classList.remove('open'), 10000);
+  }
+  e.stopPropagation();
+});
+chatBar.appendChild(chatInput);
+stage.appendChild(chatBar);
+
+// Shift+F2 开关聊天条 / Esc 也能收起（输入框聚焦时在输入框处理）
+window.addEventListener('keydown', (e) => {
+  if (e.shiftKey && e.key === 'F2') chatBar.classList.toggle('open');
+  if (e.key === 'Escape') chatBar.classList.remove('open');
+});
+
+// ===== 托盘菜单联动：声音开关 / 睡觉·叫醒 =====
+window.petAPI.onTrayToggleSound(() => {
+  soundOn = !soundOn;
+  localStorage.setItem('snowyowl_sound', soundOn ? 'on' : 'off');
+  window.petAPI.syncSound(soundOn);
+  showBubble(soundOn ? '声音开啦！' : '好，安静模式', 2000);
+});
+window.petAPI.onTraySleepToggle(() => {
+  if (sleeping) wake();
+  else if (!busy && !feeding) startSleep();
+});
+window.petAPI.syncSound(soundOn);   // 启动时同步声音状态给托盘菜单
+
+// ===== 待机归位 =====
+function setIdle() {
+  pet.style.display = '';
+  play('idle', { loop: true, sound: false });
+}
+
+// ===== 面板窗口 → 桌宠：投喂 =====
+window.petAPI.onFeed((idx) => {
+  const f = FOODS[idx];
+  if (f) feed(f);
+});
+
+// ===== 面板窗口 → 桌宠：请求当前状态 =====
+window.petAPI.onRequestStats(() => pushStats());
+
+// ===== 启动 =====
+play('idle', { loop: true, sound: false });
+window.petAPI.getScreen().then(a => { workA = a; });
+pushStats();
+
+// ===== 行为系统：随机散步 + 边缘行为链 + 自动探头 =====
+let workA = null;
+const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
+const playWait = (name, sound = true) => new Promise(res => {
+  play(name, { loop: false, sound });
+  let done = false;
+  const finish = () => { if (!done) { done = true; setTimeout(res, 150); } };
+  pet.onended = finish;
+  setTimeout(() => { if (!done) { done = true; res(); } }, 12000);
+});
+
+async function wander() {
+  if (busy || feeding || sleeping) return;
+  busy = true;
+  busyToken++;
+  try {
+    const a = workA;
+    if (!a) return;
+    const [x0, y0] = await window.petAPI.getPos();
+    let x = x0;
+    const maxRight = a.x + a.width - WIN_W;
+    let dir = Math.random() < 0.5 ? 1 : -1;
+    if (x <= a.x + 80) dir = 1;
+    if (x >= maxRight - 80) dir = -1;
+
+    const walkFor = async (ms) => {
+      pet.style.transform = dir === 1 ? '' : 'scaleX(-1)';
+      play('walk', { loop: true, sound: true });
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        x += dir * 3;
+        if (x <= a.x + 6 || x >= maxRight - 6) break;
+        window.petAPI.move(x, y0);
+        await sleepMs(30);
+      }
+    };
+
+    await walkFor(2000 + Math.random() * 3000);
+    const atRight = x >= maxRight - 10, atLeft = x <= a.x + 10;
+    if (atRight || atLeft) {
+      pet.style.transform = atRight ? '' : 'scaleX(-1)';
+      await playWait(atRight ? 'probe_r' : 'probe_l');
+      await playWait(atRight ? 'turn_r' : 'turn_l');
+      dir = atRight ? -1 : 1;
+      await walkFor(1200 + Math.random() * 1500);
+      if (Math.random() < 0.5) {
+        pet.style.transform = atRight ? '' : 'scaleX(-1)';
+        await playWait(atRight ? 'peek' : 'peek_l');
+        showBubble(pick(PEEK_LINES), 3000);
+      }
+    }
+  } finally {
+    pet.style.transform = '';
+    setIdle();
+    busy = false;
+  }
+}
+
+// 行为调度器：每 60~120s 随机触发
+function scheduleNext() {
+  const delay = 60000 + Math.random() * 60000;
+  setTimeout(async () => {
+    if (!busy && !feeding && !sleeping) {
+      if (satiety < 20 && Math.random() < 0.5) oneShot('cry', HUNGRY_LINES);
+      else if (Math.random() < 0.2) oneShot('front_idle', ['嗯？在看嘛', '被发现了～', '看镜头！']);
+      else wander();
+    }
+    scheduleNext();
+  }, delay);
+}
+scheduleNext();
+
+// 饥饿衰减：每分钟 -1
+setInterval(() => {
+  satiety = Math.max(0, satiety - 1);
+  saveStats(); pushStats();
+}, 60000);
+</script>
+</body>
+</html>
